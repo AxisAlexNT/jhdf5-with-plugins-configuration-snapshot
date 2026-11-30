@@ -71,8 +71,24 @@ jobs:
             esac
           done
 
-  linux-amd64:
+  chunk-test-classes:
     needs: preflight
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "8"
+      - run: bash gradlew --no-daemon chunkIoTestKit
+      - uses: actions/upload-artifact@v6
+        with:
+          name: chunk-io-test
+          path: targets/gradle/chunk-io-test
+          if-no-files-found: error
+
+  linux-amd64:
+    needs: chunk-test-classes
     name: Linux amd64 natives
     runs-on: ubuntu-22.04
     steps:
@@ -106,6 +122,12 @@ jobs:
       - name: Validate Linux amd64 required filters
         shell: bash
         run: bash scripts/ci/validate_required_native_filters.sh libs/native/jhdf5 amd64-Linux amd64-Linux-avx2
+      - uses: actions/download-artifact@v6
+        with:
+          name: chunk-io-test
+          path: chunk-io-test
+      - name: Test direct chunk I/O
+        run: python scripts/ci/test_chunk_io.py amd64-Linux amd64-Linux-avx2
       - name: Save Linux amd64 native cache
         if: ${{ steps.native-cache.outputs.cache-hit != 'true' || env.JHDF5_FORCE_NATIVE_REBUILD == 'true' }}
         uses: actions/cache/save@v5
@@ -147,7 +169,7 @@ jobs:
         run: echo "::warning::Linux amd64 HDF5 tests failed; native binaries were still built and uploaded."
 
   linux-arm64:
-    needs: preflight
+    needs: chunk-test-classes
     name: Linux arm64 natives
     runs-on: ubuntu-24.04-arm
     steps:
@@ -176,6 +198,12 @@ jobs:
       - name: Validate Linux arm64 required filters
         shell: bash
         run: bash scripts/ci/validate_required_native_filters.sh libs/native/jhdf5 arm64-Linux
+      - uses: actions/download-artifact@v6
+        with:
+          name: chunk-io-test
+          path: chunk-io-test
+      - name: Test direct chunk I/O
+        run: python scripts/ci/test_chunk_io.py arm64-Linux
       - name: Save Linux arm64 native cache
         if: ${{ steps.native-cache.outputs.cache-hit != 'true' || env.JHDF5_FORCE_NATIVE_REBUILD == 'true' }}
         uses: actions/cache/save@v5
@@ -206,7 +234,7 @@ jobs:
         run: echo "::warning::Linux arm64 HDF5 tests failed; native binaries were still built and uploaded."
 
   windows-amd64:
-    needs: preflight
+    needs: chunk-test-classes
     name: Windows amd64 natives
     runs-on: windows-2022
     steps:
@@ -246,6 +274,12 @@ jobs:
       - name: Validate Windows amd64 required filters
         shell: bash
         run: bash scripts/ci/validate_required_native_filters.sh libs/native/jhdf5 amd64-Windows amd64-Windows-avx2
+      - uses: actions/download-artifact@v6
+        with:
+          name: chunk-io-test
+          path: chunk-io-test
+      - name: Test direct chunk I/O
+        run: python scripts/ci/test_chunk_io.py amd64-Windows amd64-Windows-avx2
       - name: Save Windows amd64 native cache
         if: ${{ steps.native-cache.outputs.cache-hit != 'true' || env.JHDF5_FORCE_NATIVE_REBUILD == 'true' }}
         uses: actions/cache/save@v5
@@ -281,7 +315,7 @@ jobs:
         run: echo "::warning::Windows amd64 HDF5 tests failed; native binaries were still built and uploaded. Review logs for failures."
 
   macos-arm64:
-    needs: preflight
+    needs: chunk-test-classes
     name: macOS arm64 natives
     runs-on: macos-14
     steps:
@@ -325,6 +359,12 @@ jobs:
       - name: Validate macOS arm64 required filters
         shell: bash
         run: bash scripts/ci/validate_required_native_filters.sh libs/native/jhdf5 "aarch64-Mac OS X"
+      - uses: actions/download-artifact@v6
+        with:
+          name: chunk-io-test
+          path: chunk-io-test
+      - name: Test direct chunk I/O
+        run: python scripts/ci/test_chunk_io.py "aarch64-Mac OS X"
       - name: Save macOS arm64 native cache
         if: ${{ steps.native-cache.outputs.cache-hit != 'true' || env.JHDF5_FORCE_NATIVE_REBUILD == 'true' }}
         uses: actions/cache/save@v5
@@ -355,7 +395,7 @@ jobs:
         run: echo "::warning::macOS arm64 HDF5 tests failed; native binary was still built and uploaded."
 
   macos-x86_64:
-    needs: preflight
+    needs: chunk-test-classes
     name: macOS x86_64 natives
     runs-on: macos-15-intel
     steps:
@@ -399,6 +439,12 @@ jobs:
       - name: Validate macOS x86_64 required filters
         shell: bash
         run: bash scripts/ci/validate_required_native_filters.sh libs/native/jhdf5 "x86_64-Mac OS X"
+      - uses: actions/download-artifact@v6
+        with:
+          name: chunk-io-test
+          path: chunk-io-test
+      - name: Test direct chunk I/O
+        run: python scripts/ci/test_chunk_io.py "x86_64-Mac OS X"
       - name: Save macOS x86_64 native cache
         if: ${{ steps.native-cache.outputs.cache-hit != 'true' || env.JHDF5_FORCE_NATIVE_REBUILD == 'true' }}
         uses: actions/cache/save@v5
@@ -678,7 +724,8 @@ jobs:
             test -f "${tmpdir}/libs/native/jhdf5/aarch64-Mac OS X/libjhdf5.jnilib"
             test -f "${tmpdir}/libs/native/jhdf5/x86_64-Mac OS X/libjhdf5.jnilib"
 
-            jar -cf "build/libs/${out_name}" -C "${tmpdir}" .
+            mv "${tmpdir}/META-INF/MANIFEST.MF" "${variant_dir}/MANIFEST.MF"
+            jar -cfm "build/libs/${out_name}" "${variant_dir}/MANIFEST.MF" -C "${tmpdir}" .
             rm -rf "${variant_dir}"
           }
 

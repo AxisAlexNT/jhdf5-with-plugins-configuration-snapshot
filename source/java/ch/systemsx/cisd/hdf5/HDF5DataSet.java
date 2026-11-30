@@ -111,7 +111,8 @@ public class HDF5DataSet implements AutoCloseable
         return dataSetPath;
     }
 
-    long getDataSetId()
+    /** Returns the borrowed native identifier, valid until this dataset is closed. */
+    public long getDataSetId()
     {
         return dataSetId;
     }

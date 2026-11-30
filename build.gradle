@@ -4,6 +4,7 @@ group='sis'
 
 dependencies {
     compile fileTree(dir: 'libs/prod', include: '*.jar')
+    testCompile 'junit:junit:4.13.2'
     testCompile fileTree(dir: 'libs/test', include: '*.jar')
 }
 
@@ -88,8 +89,19 @@ jar {
     }
 
     manifest {
+        attributes 'HiCT-JHDF5-Version': '19.04.1-hict.2', 'HiCT-JHDF5-Features': 'chunk-io-v1'
         attributes 'Main-Class': 'ch.systemsx.cisd.base.BuildAndEnvironmentInfo'
         attributes 'Class-Path': configurations.runtime.filter { !(it.getName().contains("-sources") || it.getName().startsWith("cisd-args4j")) }.collect { it.getName() }.join(' ')
+    }
+}
+
+task chunkIoTestKit(type: Sync, dependsOn: ['slimJar', testClasses]) {
+    into "$buildDir/chunk-io-test"
+    from { slimJar.archivePath }
+    from(configurations.testRuntime) { include 'junit-*.jar', 'hamcrest-core-*.jar' }
+    from(sourceSets.test.output.classesDirs) {
+        include '**/HictChunkIoTest*.class'
+        into 'classes'
     }
 }
 
@@ -111,6 +123,7 @@ task slimJar(type: Jar, dependsOn: classes) {
     }
 
     manifest {
+        attributes 'HiCT-JHDF5-Version': '19.04.1-hict.2', 'HiCT-JHDF5-Features': 'chunk-io-v1'
         attributes 'Main-Class': 'ch.systemsx.cisd.base.BuildAndEnvironmentInfo'
         attributes 'Class-Path': configurations.runtime.filter { !(it.getName().contains("-sources") || it.getName().startsWith("cisd-args4j")) }.collect { it.getName() }.join(' ')
     }
