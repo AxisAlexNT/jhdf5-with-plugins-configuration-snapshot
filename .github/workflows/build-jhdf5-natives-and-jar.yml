@@ -13,24 +13,21 @@ on:
         required: false
         default: false
       release_tag:
-        description: "Release tag to create/update with packaged assets after a successful manual run. Leave empty to skip release upload for manual runs."
-        required: false
-        default: "release-artifacts"
+        description: "New tag in the form jhdf5-MAJOR.MINOR.PATCH-hict.N with a positive HiCT revision."
+        required: true
       release_name:
         description: "Release title to use when creating the release during a manual run."
         required: false
         default: "Pre-built binaries for HiCT_JVM"
   push:
-    branches: [master, main, jvm-sfx-native]
-  release:
-    types: [published]
+    branches: [master, main, jvm-sfx-native, hict-chunk-io]
 
 permissions:
-  contents: write
+  contents: read
   actions: read
 
 concurrency:
-  group: jhdf5-native-${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || (github.event_name == 'push' && 'release-artifacts' || github.ref) }}-${{ github.event_name == 'workflow_dispatch' && inputs.native_cache_version || 'v2' }}
+  group: jhdf5-native-${{ github.event_name }}-${{ inputs.release_tag || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -38,14 +35,44 @@ env:
   HDF5_VERSION: "1.10.11"
   HDF5_CMAKE_ARCHIVE_URL: https://support.hdfgroup.org/ftp/HDF5/releases/hdf5-1.10/hdf5-1.10.11/src/CMake-hdf5-1.10.11.zip
   HDF5_CMAKE_ARCHIVE_NAME: CMake-hdf5-1.10.11.zip
-  JHDF5_NATIVE_CACHE_SCHEMA: filters-v2
+  JHDF5_NATIVE_CACHE_SCHEMA: filters-v2-${{ github.sha }}
   JHDF5_NATIVE_CACHE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.native_cache_version || 'v2' }}
   JHDF5_FORCE_NATIVE_REBUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.force_native_rebuild || false }}
-  JHDF5_DEFAULT_RELEASE_TAG: release-artifacts
-  JHDF5_DEFAULT_RELEASE_NAME: Pre-built binaries for HiCT_JVM
 
 jobs:
+  preflight:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Validate build and release inputs
+        shell: bash
+        env:
+          TAG: ${{ inputs.release_tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$JHDF5_NATIVE_CACHE_VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || {
+            echo "::error::Invalid native cache version"; exit 1;
+          }
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then exit 0; fi
+          case "$TAG" in
+            release-artifacts|latest|release-large-artifacts|debug|debug-global)
+              echo "::error::Protected release tag"; exit 1 ;;
+          esac
+          [[ "$TAG" =~ ^jhdf5-[0-9]+[.][0-9]+[.][0-9]+-hict[.][1-9][0-9]*$ ]] || {
+            echo "::error::Expected a new jhdf5-MAJOR.MINOR.PATCH-hict.N tag with a positive revision"; exit 1;
+          }
+          for endpoint in "releases/tags/$TAG" "git/ref/tags/$TAG"; do
+            status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              --header "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$endpoint")
+            case "$status" in
+              404) ;;
+              200) echo "::error::Release or tag $TAG already exists"; exit 1 ;;
+              *) echo "::error::Could not verify $endpoint (HTTP $status)"; exit 1 ;;
+            esac
+          done
+
   linux-amd64:
+    needs: preflight
     name: Linux amd64 natives
     runs-on: ubuntu-22.04
     steps:
@@ -120,6 +147,7 @@ jobs:
         run: echo "::warning::Linux amd64 HDF5 tests failed; native binaries were still built and uploaded."
 
   linux-arm64:
+    needs: preflight
     name: Linux arm64 natives
     runs-on: ubuntu-24.04-arm
     steps:
@@ -178,6 +206,7 @@ jobs:
         run: echo "::warning::Linux arm64 HDF5 tests failed; native binaries were still built and uploaded."
 
   windows-amd64:
+    needs: preflight
     name: Windows amd64 natives
     runs-on: windows-2022
     steps:
@@ -252,6 +281,7 @@ jobs:
         run: echo "::warning::Windows amd64 HDF5 tests failed; native binaries were still built and uploaded. Review logs for failures."
 
   macos-arm64:
+    needs: preflight
     name: macOS arm64 natives
     runs-on: macos-14
     steps:
@@ -325,6 +355,7 @@ jobs:
         run: echo "::warning::macOS arm64 HDF5 tests failed; native binary was still built and uploaded."
 
   macos-x86_64:
+    needs: preflight
     name: macOS x86_64 natives
     runs-on: macos-15-intel
     steps:
@@ -398,7 +429,9 @@ jobs:
         run: echo "::warning::macOS x86_64 HDF5 tests failed; native binary was still built and uploaded."
 
   package-jar:
-    name: Package and publish JHDF5 jar
+    name: Package and validate JHDF5 jar
+    outputs:
+      artifact_id: ${{ steps.package-upload.outputs.artifact-id }}
     needs:
       - linux-amd64
       - linux-arm64
@@ -685,26 +718,6 @@ jobs:
           echo "Packaged JHDF5 jars:"
           find build/libs -maxdepth 1 -type f -name '*.jar' -print | sort
           find build/libs -maxdepth 1 -type f -name '*.tar.gz' -print | sort
-      - name: Write checksum
-        if: ${{ steps.packaged-cache.outputs.cache-hit != 'true' || env.JHDF5_FORCE_NATIVE_REBUILD == 'true' }}
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          for jar_path in build/libs/*.jar; do
-            sha256sum "${jar_path}" > "${jar_path}.sha256"
-          done
-          for archive_path in build/libs/*.tar.gz; do
-            sha256sum "${archive_path}" > "${archive_path}.sha256"
-          done
-      - name: Upload packaged jar artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: jhdf5-packaged-jar-${{ env.JHDF5_NATIVE_CACHE_VERSION }}
-          path: |
-            build/libs/*.jar
-            build/libs/*.tar.gz
-            build/libs/*.sha256
-          if-no-files-found: error
       - name: Validate packaged jar
         run: |
           set -euo pipefail
@@ -771,23 +784,82 @@ jobs:
             find build/libs -maxdepth 1 -type f -print | sort >&2 || true
             exit 1
           fi
+      - name: Write checksums for the validated files
+        working-directory: build/libs
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for asset in *.jar *.tar.gz; do
+            sha256sum -- "$asset" > "$asset.sha256"
+          done
+      - name: Upload packaged jar artifact
+        id: package-upload
+        uses: actions/upload-artifact@v6
+        with:
+          name: jhdf5-packaged-jar-${{ env.JHDF5_NATIVE_CACHE_VERSION }}
+          path: |
+            build/libs/*.jar
+            build/libs/*.tar.gz
+            build/libs/*.sha256
+          if-no-files-found: error
       - name: Save packaged jar cache
         if: ${{ success() && (steps.packaged-cache.outputs.cache-hit != 'true' || env.JHDF5_FORCE_NATIVE_REBUILD == 'true') }}
         uses: actions/cache/save@v5
         with:
           path: build/libs
           key: jhdf5-packaged-jar-v4-${{ env.JHDF5_NATIVE_CACHE_SCHEMA }}-${{ env.JHDF5_NATIVE_CACHE_VERSION }}-hdf5-${{ env.HDF5_VERSION }}
-      - name: Publish jar to GitHub Release
-        if: ${{ github.event_name == 'push' || github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') }}
-        uses: softprops/action-gh-release@v2
+
+  publish:
+    if: github.event_name == 'workflow_dispatch'
+    needs: package-jar
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download the validated package from this run
+        uses: actions/download-artifact@v6
         with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || (github.event_name == 'release' && github.event.release.tag_name || env.JHDF5_DEFAULT_RELEASE_TAG) }}
-          name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_name || (github.event_name == 'release' && github.event.release.name || env.JHDF5_DEFAULT_RELEASE_NAME) }}
-          target_commitish: ${{ github.event_name == 'release' && github.event.release.target_commitish || github.sha }}
-          prerelease: ${{ github.event_name != 'release' }}
-          make_latest: ${{ github.event_name == 'release' && 'legacy' || 'false' }}
-          overwrite_files: true
-          files: |
-            build/libs/*.jar
-            build/libs/*.tar.gz
-            build/libs/*.sha256
+          artifact-ids: ${{ needs.package-jar.outputs.artifact_id }}
+          path: release-assets
+          merge-multiple: true
+      - name: Create the new tag and publish its assets
+        shell: bash
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          TITLE: ${{ inputs.release_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for required in sis-jhdf5-19.04.1.jar sis-jhdf5-19.04.1-slim.jar sis-jhdf5-19.04.1-natives.tar.gz; do
+            test -s "$required"
+          done
+          assets=()
+          for file in *.jar *.tar.gz; do
+            [[ "$file" =~ ^[[:alnum:]][[:alnum:]._-]*$ ]]
+            [[ -s "$file" && $(stat --format=%s "$file") -lt 2147483648 ]]
+            sha256sum -- "$file" | cmp - "$file.sha256"
+            assets+=("$file" "$file.sha256")
+          done
+
+          # Include unpublished drafts visible to this token. Propagate API failures.
+          repo="repos/$GITHUB_REPOSITORY"
+          tags=$(gh api --paginate "$repo/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq -- "$TAG" <<< "$tags"; then
+            echo "::error::Release $TAG already exists"; exit 1
+          fi
+          # Create-only reservation rejects a bare tag or a competing publisher atomically.
+          gh api --method POST "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
+          draft=$(gh api --method POST "$repo/releases" -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" \
+            -f name="${TITLE:-$TAG}" -F draft=true -F prerelease=true -f make_latest=false)
+          id=$(jq -er '.id | numbers' <<< "$draft")
+          upload=$(jq -er '.upload_url | split("{")[0]' <<< "$draft")
+          for asset in "${assets[@]}"; do
+            curl --fail --silent --show-error --output /dev/null \
+              --header "Authorization: Bearer $GH_TOKEN" --header 'Content-Type: application/octet-stream' \
+              --request POST --upload-file "$asset" "$upload?name=$asset"
+          done
+          # Only publish the numeric draft ID created here after every upload succeeded.
+          gh api --method PATCH "$repo/releases/$id" -F draft=false -f make_latest=false --silent
