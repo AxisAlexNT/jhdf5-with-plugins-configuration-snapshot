@@ -14,10 +14,14 @@ for platform in sys.argv[1:]:
     for key in ("PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "HDF5_PLUGIN_PATH"):
         env[key] = str(directory) + os.pathsep + env.get(key, "")
     variant = "avx2" if platform.endswith("-avx2") else "generic"
-    dump_name = "h5dump.exe" if os.name == "nt" else "h5dump"
-    candidates = list(Path("source/c/build").glob("**/bin/**/" + dump_name))
+    suffix = ".exe" if os.name == "nt" else ""
+    candidates = sorted(
+        path for name in ("h5dump", "h5dump-shared")
+        for path in Path("source/c/build").glob("**/bin/**/" + name + suffix)
+        if path.is_file()
+    )
     dump = next((p for p in candidates if variant in str(p)), None)
-    if dump is None and len(candidates) == 1:
+    if dump is None and candidates:
         dump = candidates[0]
     options = ["-Dhict.h5dump=" + str(dump.resolve())] if dump else []
     print(platform, "h5dump:", dump, flush=True)
