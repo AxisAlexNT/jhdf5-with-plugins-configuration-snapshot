@@ -27,7 +27,9 @@ permissions:
   actions: read
 
 concurrency:
-  group: jhdf5-native-${{ github.event_name }}-${{ inputs.release_tag || github.ref }}
+  # A push only produces commit-specific artifacts and caches. Serialize
+  # publication by tag, while letting a corrected commit build independently.
+  group: jhdf5-native-${{ github.event_name }}-${{ inputs.release_tag || github.sha }}
   cancel-in-progress: false
 
 env:
