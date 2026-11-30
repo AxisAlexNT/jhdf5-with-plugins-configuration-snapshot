@@ -1403,6 +1403,33 @@ public class H5 implements java.io.Serializable {
             IllegalArgumentException;
 
     /**
+     * Reads the stored bytes of an allocated chunk without applying filters. The offset gives the
+     * element coordinates of its origin. Size the buffer with H5Dget_chunk_storage_size first.
+     * On success filterMaskOut[0] contains one bit for each filter skipped for this chunk.
+     */
+    public static synchronized native int H5Dread_chunk(long dsetId, long dxplId, long[] offset,
+            int[] filterMaskOut, byte[] buf) throws HDF5LibraryException;
+
+    /** Writes the entire buffer as the stored chunk, with the given skipped-filter mask. */
+    public static synchronized native int H5Dwrite_chunk(long dsetId, long dxplId, int filterMask,
+            long[] offset, byte[] buf) throws HDF5LibraryException;
+
+    /** Returns the number of allocated chunks. Pass H5S_ALL for the entire dataset. */
+    public static synchronized native long H5Dget_num_chunks(long dsetId, long fspaceId)
+            throws HDF5LibraryException;
+
+    /**
+     * Looks up an allocated chunk by index. Returns its element coordinates, filter mask and
+     * [file address, stored byte count]. A missing chunk has address -1 and size 0.
+     */
+    public static synchronized native int H5Dget_chunk_info(long dsetId, long fspaceId, long index,
+            long[] offsetOut, int[] filterMaskOut, long[] addrAndSizeOut) throws HDF5LibraryException;
+
+    /** Returns the on-disk byte count of the chunk at the supplied element coordinates. */
+    public static synchronized native long H5Dget_chunk_storage_size(long dsetId, long[] offset)
+            throws HDF5LibraryException;
+
+    /**
      * H5Dget_type returns an identifier for a copy of the datatype for a dataset.
      *
      * @param dataset_id

@@ -382,6 +382,31 @@ JNIEXPORT void JNICALL
 Java_hdf_hdf5lib_H5_H5Drefresh
   (JNIEnv*, jclass, jlong);
 
+/* Signature: (JJ[J[I[B)I */
+JNIEXPORT jint JNICALL
+Java_hdf_hdf5lib_H5_H5Dread_1chunk
+  (JNIEnv*, jclass, jlong, jlong, jlongArray, jintArray, jbyteArray);
+
+/* Signature: (JJI[J[B)I */
+JNIEXPORT jint JNICALL
+Java_hdf_hdf5lib_H5_H5Dwrite_1chunk
+  (JNIEnv*, jclass, jlong, jlong, jint, jlongArray, jbyteArray);
+
+/* Signature: (J[J)J */
+JNIEXPORT jlong JNICALL
+Java_hdf_hdf5lib_H5_H5Dget_1chunk_1storage_1size
+  (JNIEnv*, jclass, jlong, jlongArray);
+
+/* Signature: (JJ)J */
+JNIEXPORT jlong JNICALL
+Java_hdf_hdf5lib_H5_H5Dget_1num_1chunks
+  (JNIEnv*, jclass, jlong, jlong);
+
+/* Signature: (JJJ[J[I[J)I */
+JNIEXPORT jint JNICALL
+Java_hdf_hdf5lib_H5_H5Dget_1chunk_1info
+  (JNIEnv*, jclass, jlong, jlong, jlong, jlongArray, jintArray, jlongArray);
+
 #ifdef __cplusplus
 } /* end extern "C" */
 #endif /* __cplusplus */

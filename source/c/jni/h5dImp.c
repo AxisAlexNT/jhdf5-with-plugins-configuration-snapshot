@@ -1994,6 +1994,208 @@ Java_hdf_hdf5lib_H5_H5Drefresh
         h5libraryError(env);
 }
 
+/* Translate the error before closing a dataspace can clear the HDF5 error stack. */
+static void hict_close_space(JNIEnv *env, hid_t space)
+{
+    if (H5Sclose(space) < 0 && !ENVPTR->ExceptionCheck(ENVONLY))
+        h5libraryError(env);
+}
+
+static int hict_array_at_least(JNIEnv *env, jarray array, jsize length, const char *message)
+{
+    if (array == NULL || ENVPTR->GetArrayLength(ENVPAR array) < length) {
+        h5badArgument(env, message);
+        return 0;
+    }
+    return 1;
+}
+
+/* Check the dataset's actual rank before handing any coordinates to HDF5. */
+static int hict_chunk_offset(JNIEnv *env, hid_t dataset, jlongArray array, hsize_t *offset)
+{
+    hsize_t dimensions[H5S_MAX_RANK];
+    jlong values[H5S_MAX_RANK];
+    hid_t space = H5Dget_space(dataset);
+    int rank, i;
+    if (space < 0) {
+        h5libraryError(env);
+        return 0;
+    }
+    rank = H5Sget_simple_extent_dims(space, dimensions, NULL);
+    if (rank < 0)
+        h5libraryError(env);
+    hict_close_space(env, space);
+    if (ENVPTR->ExceptionCheck(ENVONLY))
+        return 0;
+    if (rank < 1 || rank > H5S_MAX_RANK || array == NULL ||
+            ENVPTR->GetArrayLength(ENVPAR array) != rank) {
+        h5badArgument(env, "Chunk offset must have exactly one coordinate per dataset dimension");
+        return 0;
+    }
+    ENVPTR->GetLongArrayRegion(ENVPAR array, 0, rank, values);
+    if (ENVPTR->ExceptionCheck(ENVONLY))
+        return 0;
+    for (i = 0; i < rank; i++) {
+        if (values[i] < 0 || (hsize_t)values[i] >= dimensions[i]) {
+            h5badArgument(env, "Chunk offset is outside the current dataset extent");
+            return 0;
+        }
+        offset[i] = (hsize_t)values[i];
+    }
+    return 1;
+}
+
+JNIEXPORT jint JNICALL
+Java_hdf_hdf5lib_H5_H5Dread_1chunk
+    (JNIEnv *env, jclass clss, jlong dataset, jlong dxpl, jlongArray coords, jintArray mask_out, jbyteArray buf)
+{
+    hsize_t offset[H5S_MAX_RANK], stored_bytes;
+    uint32_t mask = 0;
+    jint java_mask;
+    jbyte *bytes;
+    herr_t status;
+    if (!hict_array_at_least(env, mask_out, 1, "Chunk filter mask requires one output element") ||
+        !hict_array_at_least(env, buf, 1, "A nonempty raw chunk buffer is required") ||
+        !hict_chunk_offset(env, (hid_t)dataset, coords, offset))
+        return -1;
+    /* H5Dread_chunk has no buffer-length parameter. Check the on-disk length before pinning. */
+    if (H5Dget_chunk_storage_size((hid_t)dataset, offset, &stored_bytes) < 0) {
+        h5libraryError(env);
+        return -1;
+    }
+    if (stored_bytes == 0 || stored_bytes > (hsize_t)ENVPTR->GetArrayLength(ENVPAR buf)) {
+        h5badArgument(env, stored_bytes == 0 ? "Cannot read an unallocated chunk" : "Raw chunk buffer is too small");
+        return -1;
+    }
+    bytes = ENVPTR->GetByteArrayElements(ENVPAR buf, NULL);
+    if (bytes == NULL) {
+        if (!ENVPTR->ExceptionCheck(ENVONLY)) h5outOfMemory(env, "Cannot access raw chunk read buffer");
+        return -1;
+    }
+    status = H5Dread_chunk((hid_t)dataset, (hid_t)dxpl, offset, &mask, bytes);
+    ENVPTR->ReleaseByteArrayElements(ENVPAR buf, bytes, status < 0 ? JNI_ABORT : 0);
+    if (status < 0) {
+        h5libraryError(env);
+        return -1;
+    }
+    java_mask = (jint)mask;
+    ENVPTR->SetIntArrayRegion(ENVPAR mask_out, 0, 1, &java_mask);
+    return (jint)status;
+}
+
+JNIEXPORT jint JNICALL
+Java_hdf_hdf5lib_H5_H5Dwrite_1chunk
+    (JNIEnv *env, jclass clss, jlong dataset, jlong dxpl, jint mask, jlongArray coords, jbyteArray buf)
+{
+    hsize_t offset[H5S_MAX_RANK];
+    jsize length;
+    jbyte *bytes;
+    herr_t status;
+    if (!hict_array_at_least(env, buf, 1, "A nonempty raw chunk buffer is required") ||
+        !hict_chunk_offset(env, (hid_t)dataset, coords, offset))
+        return -1;
+    length = ENVPTR->GetArrayLength(ENVPAR buf);
+    bytes = ENVPTR->GetByteArrayElements(ENVPAR buf, NULL);
+    if (bytes == NULL) {
+        if (!ENVPTR->ExceptionCheck(ENVONLY)) h5outOfMemory(env, "Cannot access raw chunk write buffer");
+        return -1;
+    }
+    status = H5Dwrite_chunk((hid_t)dataset, (hid_t)dxpl, (uint32_t)mask, offset, (size_t)length, bytes);
+    ENVPTR->ReleaseByteArrayElements(ENVPAR buf, bytes, JNI_ABORT);
+    if (status < 0)
+        h5libraryError(env);
+    return (jint)status;
+}
+
+JNIEXPORT jlong JNICALL
+Java_hdf_hdf5lib_H5_H5Dget_1chunk_1storage_1size
+    (JNIEnv *env, jclass clss, jlong dataset, jlongArray coords)
+{
+    hsize_t offset[H5S_MAX_RANK], stored_bytes;
+    if (!hict_chunk_offset(env, (hid_t)dataset, coords, offset))
+        return -1;
+    if (H5Dget_chunk_storage_size((hid_t)dataset, offset, &stored_bytes) < 0) {
+        h5libraryError(env);
+        return -1;
+    }
+    return (jlong)stored_bytes;
+}
+
+JNIEXPORT jlong JNICALL
+Java_hdf_hdf5lib_H5_H5Dget_1num_1chunks
+    (JNIEnv *env, jclass clss, jlong dataset, jlong fspace)
+{
+    hid_t space = (hid_t)fspace;
+    hsize_t count = 0;
+    /* HDF5 1.10.x requires a real dataspace ID even when enumerating the whole dataset. */
+    if (space == H5S_ALL) {
+        space = H5Dget_space((hid_t)dataset);
+        if (space < 0) {
+            h5libraryError(env);
+            return -1;
+        }
+    }
+    if (H5Dget_num_chunks((hid_t)dataset, space, &count) < 0)
+        h5libraryError(env);
+    if ((hid_t)fspace == H5S_ALL)
+        hict_close_space(env, space);
+    return ENVPTR->ExceptionCheck(ENVONLY) ? -1 : (jlong)count;
+}
+
+JNIEXPORT jint JNICALL
+Java_hdf_hdf5lib_H5_H5Dget_1chunk_1info
+    (JNIEnv *env, jclass clss, jlong dataset, jlong fspace, jlong index, jlongArray coords,
+     jintArray mask_out, jlongArray addr_size)
+{
+    hid_t space;
+    int rank, i;
+    hsize_t offset[H5S_MAX_RANK], size = 0;
+    haddr_t address = HADDR_UNDEF;
+    unsigned mask = 0;
+    jlong values[H5S_MAX_RANK], pair[2];
+    jint java_mask;
+    herr_t status = -1;
+    if (index < 0) {
+        h5badArgument(env, "Chunk index must be nonnegative");
+        return -1;
+    }
+    if (!hict_array_at_least(env, mask_out, 1, "Chunk filter mask requires one output element") ||
+        !hict_array_at_least(env, addr_size, 2, "Chunk address and size require two output elements"))
+        return -1;
+    space = H5Dget_space((hid_t)dataset);
+    if (space < 0) {
+        h5libraryError(env);
+        return -1;
+    }
+    rank = H5Sget_simple_extent_ndims(space);
+    if (rank < 0)
+        h5libraryError(env);
+    else if (hict_array_at_least(env, coords, rank, "Chunk offset output must cover every dataset dimension")) {
+        status = H5Dget_chunk_info((hid_t)dataset, (hid_t)fspace == H5S_ALL ? space : (hid_t)fspace,
+                                   (hsize_t)index, offset, &mask, &address, &size);
+        if (status < 0)
+            h5libraryError(env);
+    }
+    hict_close_space(env, space);
+    if (ENVPTR->ExceptionCheck(ENVONLY))
+        return -1;
+    /* For a missing chunk HDF5 leaves offset and mask untouched. */
+    if (address != HADDR_UNDEF) {
+        for (i = 0; i < rank; i++)
+            values[i] = (jlong)offset[i];
+        ENVPTR->SetLongArrayRegion(ENVPAR coords, 0, rank, values);
+        if (ENVPTR->ExceptionCheck(ENVONLY))
+            return -1;
+        java_mask = (jint)mask;
+        ENVPTR->SetIntArrayRegion(ENVPAR mask_out, 0, 1, &java_mask);
+        if (ENVPTR->ExceptionCheck(ENVONLY))
+            return -1;
+    }
+    pair[0] = address == HADDR_UNDEF ? -1 : (jlong)address;
+    pair[1] = (jlong)size;
+    ENVPTR->SetLongArrayRegion(ENVPAR addr_size, 0, 2, pair);
+    return (jint)status;
+}
 
 
 #ifdef __cplusplus
