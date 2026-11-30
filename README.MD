@@ -83,6 +83,40 @@ The legacy `amd64-Linux` and `amd64-Windows` bundled binaries are kept for
 compatibility. HiCT should fall back to those or to the Java implementation if a
 new native variant is unavailable or rejected by runtime CPU checks.
 
+## Direct HDF5 chunk access for HiCT
+
+JHDF5 19.04.1-hict.2 adds `H5Dread_chunk` and `H5Dwrite_chunk` for raw
+stored chunk bytes, plus `H5Dget_num_chunks`, `H5Dget_chunk_info` and
+`H5Dget_chunk_storage_size`. The bindings use the existing synchronized
+`H5` API and HDF5 1.10.11. `HDF5DataSet#getDataSetId()` exposes the borrowed
+dataset identifier for use while its owning dataset is open. Close the owning
+dataset through JHDF5.
+
+HiCT detects these extensions through `HictJhdf5Features`. The full and slim
+JARs also carry `HiCT-JHDF5-Version` and `HiCT-JHDF5-Features` manifest
+entries. `chunk-io-v1` identifies the direct chunk API. The native workflow
+runs `HictChunkIoTest` on all seven variants and checks raw write readback
+with the bundled `h5dump` when available.
+
+## Versioned releases
+
+Pushes build and test the native matrix and assemble the JAR artifacts. Once
+the push workflow is green for the intended revision, dispatch publication
+with a new `jhdf5-MAJOR.MINOR.PATCH-hict.N` tag. Set the Java version marker
+and both JAR manifest versions to the corresponding version before building.
+
+```bash
+tag='jhdf5-19.04.1-hict.3'
+gh workflow run build-jhdf5-natives-and-jar.yml --ref main \
+  -f release_tag="$tag" \
+  -f release_name='JHDF5 19.04.1 for HiCT'
+```
+
+Choose an unused suffix for each build. The workflow rejects existing tags,
+attaches a `.sha256` file to each asset, and publishes the versioned release
+after all assets upload. HiCT pins the tag and SHA-256 values for the files
+it consumes. Keep `release-artifacts` frozen for older HiCT builds.
+
 
 
 # Details
