@@ -434,6 +434,16 @@ if [[ ! -z $CMAKE_HDF5 ]]; then
 		read -r -a CMAKE_PRESET_EXTRA_ARGS_ARR <<< "$CMAKE_PRESET_EXTRA_ARGS"
 		CMAKE_EXTRA_ARGS+=("${CMAKE_PRESET_EXTRA_ARGS_ARR[@]}")
 	fi
+	if [[ "$(uname -s)" == Darwin ]]; then
+		# The HDF5 preset hardcodes gfortran, but hosted runners may expose
+		# only a versioned compiler. Pass FC explicitly to override the preset.
+		if [[ -n "${FC:-}" ]]; then
+			CMAKE_EXTRA_ARGS+=("-DCMAKE_Fortran_COMPILER:FILEPATH=$FC")
+		fi
+		if [[ -n "${MACOSX_DEPLOYMENT_TARGET:-}" ]]; then
+			CMAKE_EXTRA_ARGS+=("-DCMAKE_OSX_DEPLOYMENT_TARGET:STRING=$MACOSX_DEPLOYMENT_TARGET")
+		fi
+	fi
 	if [[ ${#CMAKE_EXTRA_ARGS[@]} -gt 0 ]]; then
 		BUILD_WITH_WORKFLOW=0
 	fi
