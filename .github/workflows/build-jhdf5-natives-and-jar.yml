@@ -335,14 +335,21 @@ jobs:
       - name: Install CMake and Fortran toolchain
         if: ${{ steps.native-cache.outputs.cache-hit != 'true' || env.JHDF5_FORCE_NATIVE_REBUILD == 'true' }}
         run: |
-          brew update
-          brew install cmake gcc
-          echo "$(brew --prefix gcc)/bin" >> "$GITHUB_PATH"
-          gfortran_path="$(command -v gfortran || command -v gfortran-14 || true)"
-          if [[ -z "${gfortran_path}" ]]; then
-            echo "::error::gfortran was not found after installing gcc." >&2
-            exit 1
+          command -v cmake >/dev/null || brew install cmake
+          find_fortran() {
+            local candidate
+            for candidate in gfortran gfortran-{18..12}; do
+              if command -v "$candidate"; then return 0; fi
+            done
+            return 1
+          }
+          if ! gfortran_path="$(find_fortran)"; then
+            brew install gcc
+            export PATH="$(brew --prefix gcc)/bin:$PATH"
+            gfortran_path="$(find_fortran)"
           fi
+          cmake --version
+          "$gfortran_path" --version
           echo "FC=${gfortran_path}" >> "$GITHUB_ENV"
       - name: Download HDF5 CMake archive
         if: ${{ steps.native-cache.outputs.cache-hit != 'true' || env.JHDF5_FORCE_NATIVE_REBUILD == 'true' }}
@@ -415,14 +422,21 @@ jobs:
       - name: Install CMake and Fortran toolchain
         if: ${{ steps.native-cache.outputs.cache-hit != 'true' || env.JHDF5_FORCE_NATIVE_REBUILD == 'true' }}
         run: |
-          brew update
-          brew install cmake gcc
-          echo "$(brew --prefix gcc)/bin" >> "$GITHUB_PATH"
-          gfortran_path="$(command -v gfortran || command -v gfortran-14 || true)"
-          if [[ -z "${gfortran_path}" ]]; then
-            echo "::error::gfortran was not found after installing gcc." >&2
-            exit 1
+          command -v cmake >/dev/null || brew install cmake
+          find_fortran() {
+            local candidate
+            for candidate in gfortran gfortran-{18..12}; do
+              if command -v "$candidate"; then return 0; fi
+            done
+            return 1
+          }
+          if ! gfortran_path="$(find_fortran)"; then
+            brew install gcc
+            export PATH="$(brew --prefix gcc)/bin:$PATH"
+            gfortran_path="$(find_fortran)"
           fi
+          cmake --version
+          "$gfortran_path" --version
           echo "FC=${gfortran_path}" >> "$GITHUB_ENV"
       - name: Download HDF5 CMake archive
         if: ${{ steps.native-cache.outputs.cache-hit != 'true' || env.JHDF5_FORCE_NATIVE_REBUILD == 'true' }}
